@@ -3,7 +3,7 @@
 // Apports par rapport à la PWA Chromium : bulle de non-lus sur l'icône de la barre des tâches (KDE),
 // fond orange à l'arrivée d'un mail, icône dans la zone de notification, fermeture = réduction (sauf en fin de session),
 // lancement réduit avec la session.
-const { app, BrowserWindow, Menu, Tray, clipboard, ipcMain, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, Tray, clipboard, ipcMain, screen, session, shell } = require('electron');
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -260,6 +260,40 @@ function creerZoneNotification() {
   zone.on('click', () => (fenetre && fenetre.isVisible() && !fenetre.isMinimized() && fenetre.isFocused() ? fenetre.minimize() : afficher()));
 }
 
+// --- Plus aucun écran (déconnexion du bureau à distance KRdp, dont la sortie virtuelle disparaît) : la fenêtre
+// et l'icône de la zone de notification ne répondent plus correctement au retour de l'écran.
+// Au retour du premier écran, toutes deux sont recréées ; la session Microsoft est conservée (partition persistante).
+const ecrans = new Set();
+let ecranPerdu = false;
+let reconstruction = null;
+function reconstruire() {
+  log('écran revenu : reconstruction de la fenêtre et de l\'icône');
+  const ancienne = fenetre;
+  const visible = ancienne && !ancienne.isDestroyed() && ancienne.isVisible() && !ancienne.isMinimized();
+  if (zone) zone.destroy();
+  creerZoneNotification();
+  // Nouvelle fenêtre d'abord : sans aucune fenêtre ouverte, Electron quitte l'application.
+  creerFenetre(!visible);
+  if (ancienne && !ancienne.isDestroyed()) ancienne.destroy();
+}
+function surveillerEcrans() {
+  for (const d of screen.getAllDisplays()) ecrans.add(d.id);
+  log('écrans au démarrage :', [...ecrans].join(', '));
+  screen.on('display-removed', (e, d) => {
+    ecrans.delete(d.id);
+    log('écran retiré :', d.id, 'restants :', ecrans.size);
+    if (ecrans.size === 0) ecranPerdu = true;
+  });
+  screen.on('display-added', (e, d) => {
+    ecrans.add(d.id);
+    log('écran ajouté :', d.id);
+    if (!ecranPerdu) return;
+    ecranPerdu = false;
+    clearTimeout(reconstruction);
+    reconstruction = setTimeout(reconstruire, 2000);
+  });
+}
+
 app.on('second-instance', afficher);
 // Clic sur une notification : Outlook ouvre le message dans la page, la fenêtre passe au premier plan.
 ipcMain.on('notification-cliquee', () => { log('notification cliquée'); afficher(); });
@@ -298,4 +332,5 @@ app.whenReady().then(() => {
   creerZoneNotification();
   creerFenetre(process.argv.includes('--masquee'));
   majNonLus(0, true);
+  surveillerEcrans();
 });
