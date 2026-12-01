@@ -230,8 +230,7 @@ function creerFenetre(masquee) {
     finDeSession((oui) => {
       if (!oui) { if (fenetre && !fenetre.isDestroyed()) fenetre.minimize(); return; }
       log('fin de session : fermeture');
-      quitter = true;
-      app.quit();
+      quitterApplication();
     });
   });
   fenetre.on('resize', enregistrerEtatFenetre);
@@ -241,6 +240,14 @@ function creerFenetre(masquee) {
 
 }
 
+// Fermeture des fenêtres puis sortie ; sortie forcée si une page retient sa fenêtre ou ne répond plus.
+function quitterApplication() {
+  log('quitter');
+  quitter = true;
+  setTimeout(() => app.exit(0), 5000);
+  app.quit();
+}
+
 function creerZoneNotification() {
   zone = new Tray(ICONE_ZONE);
   zone.setToolTip('Outlook');
@@ -248,7 +255,7 @@ function creerZoneNotification() {
     { label: 'Afficher Outlook', click: afficher },
     { label: 'Recharger', click: () => fenetre && fenetre.webContents.reload() },
     { type: 'separator' },
-    { label: 'Quitter', click: () => { quitter = true; app.quit(); } },
+    { label: 'Quitter', click: quitterApplication },
   ]));
   zone.on('click', () => (fenetre && fenetre.isVisible() && !fenetre.isMinimized() && fenetre.isFocused() ? fenetre.minimize() : afficher()));
 }
@@ -256,7 +263,11 @@ function creerZoneNotification() {
 app.on('second-instance', afficher);
 // Clic sur une notification : Outlook ouvre le message dans la page, la fenêtre passe au premier plan.
 ipcMain.on('notification-cliquee', () => { log('notification cliquée'); afficher(); });
-app.on('web-contents-created', (e, wc) => wc.on('context-menu', (ev, p) => menuContextuel(wc, p)));
+app.on('web-contents-created', (e, wc) => {
+  wc.on('context-menu', (ev, p) => menuContextuel(wc, p));
+  // « Quitter la page ? » d'Outlook (brouillon en cours) : ignoré quand l'application se ferme.
+  wc.on('will-prevent-unload', (ev) => { if (quitter) ev.preventDefault(); });
+});
 app.on('before-quit', () => { quitter = true; });
 
 app.whenReady().then(() => {
